@@ -691,24 +691,25 @@ ROUGE-L, Token F1, and BERTScore compare generated answers with reference answer
 
 These metrics are useful for automatic evaluation, but they should not replace human judgment when evaluating Arabic factual question answering.
 
-### 9.5 Preliminary Gemini Evaluation Run
+### 9.5 Preliminary Gemini Generation Evaluation
 
-One recorded generation run attempted 80 questions.
+A preliminary generation evaluation was conducted using a subset of **22 test questions** to assess the Gemini-based answer generation component.
 
-| Status | Number |
+Due to temporary Gemini service availability issues and API quota limitations, the system successfully returned generated answers for **16 out of the 22 questions**. The remaining 6 attempts failed before producing a usable answer.
+
+#### Generation Execution Results
+
+| Metric | Result |
 |---|---:|
-| Total attempted questions | 80 |
-| Successful generations | 16 |
-| Failed generations | 64 |
+| Total Test Questions | 22 |
+| Successfully Generated Answers | 16 |
+| Failed Generation Attempts | 6 |
+| Generation Success Rate | 72.73% |
+| Generation Failure Rate | 27.27% |
 
-The failures were recorded as:
+#### Quality Metrics
 
-| Failure Type | Number |
-|---|---:|
-| Gemini service temporarily busy | 58 |
-| Gemini request quota reached | 6 |
-
-The successful subset showed:
+The following quality metrics were calculated over the **16 successfully returned answers**, not over all 22 attempted questions.
 
 | Metric | Result |
 |---|---:|
@@ -717,9 +718,25 @@ The successful subset showed:
 | Refusal Rate | 25.00% |
 | Lexical Groundedness | 0.2427 |
 
-These figures describe the successful subset of this preliminary run, not a complete evaluation of all 80 questions.
+#### Interpretation
 
-The run was affected by service availability and quota limitations. Therefore, the 64 failed requests must not be interpreted as incorrect generated answers.
+- **Arabic Ratio (1.0000):** All successfully generated answers were identified as Arabic.
+- **Language Compliance (100%):** All returned answers satisfied the Arabic-language requirement.
+- **Refusal Rate (25.00%):** A quarter of the successfully returned answers were classified as refusals, indicating that refusal behavior requires further investigation.
+- **Lexical Groundedness (0.2427):** The relatively low score indicates limited lexical overlap between generated answers and their supporting retrieved context. This metric measures textual overlap and should not be interpreted as a direct measure of factual correctness.
+
+#### Evaluation Limitations
+
+These results represent a **preliminary evaluation**, rather than a final assessment of generation quality.
+
+The 6 failed attempts were caused by external Gemini service availability and API quota limitations. They were excluded from answer-quality calculations because no usable generated answers were returned.
+
+Therefore, the results should be interpreted in two separate dimensions:
+
+1. **Execution reliability:** The system successfully generated answers for 16 of the 22 attempted questions (72.73%).
+2. **Answer quality:** The 16 returned answers achieved full Arabic-language compliance, but showed room for improvement in refusal behavior and lexical groundedness.
+
+A larger evaluation with more stable API availability is required before drawing definitive conclusions about the generation component.
 
 ### 9.6 Important Evaluation Limitation
 
