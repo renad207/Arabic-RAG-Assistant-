@@ -221,3 +221,29 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local backups and temporary recovery folders
+backup_before_*/
+backup_*/
+_staging_restore/
+
+# Temporary development and inspection scripts
+*_tmp.py
+*_before_*.py
+
+# Local verified-cache backups
+data/*backup*.json
+
+# Local temporary artifacts
+*.log
+*.tmp
+
+# Accidental PowerShell output files
+e -File*
+t *DATA FILE SIZES*
+
+# Notebook checkpoints
+.ipynb_checkpoints/
+
+# Nested local clone - do not upload
+/Arabic-RAG-Assistant-/
