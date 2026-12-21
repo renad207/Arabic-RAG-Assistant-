@@ -63,12 +63,12 @@ The generated answer is expected to:
 | Embedding Model | BAAI/bge-m3 |
 | Vector Search | FAISS |
 | Similarity Search | Inner Product on normalized embeddings |
-| Generation Model | Gemini |
-| Generation API | Google GenAI |
+| Generation Model | Qwen 2.5-7B-Instruct |
+| Model Framework | Hugging Face Transformers |
+| Quantization | 4-bit NF4 (when CUDA is available) |
 | Application Interface | Streamlit |
 | Data Processing | Pandas, NumPy |
-| Evaluation | Recall@K, MRR@K, lexical and language-based metrics |
-
+| Evaluation | Recall@K, MRR@K, ROUGE-L, Token F1, BERTScore, and groundedness metrics |
 ---
 
 ## 2. System Architecture
@@ -85,6 +85,7 @@ The system consists of five main stages:
 
 ### Architecture Diagram
 
+
 ```mermaid
 flowchart TD
     A[User] --> B[Streamlit Interface]
@@ -98,7 +99,7 @@ flowchart TD
     F --> G[Top-K Relevant Passages]
 
     G --> H[Context Preparation]
-    H --> I[Gemini Generation Model]
+    H --> I[Qwen 2.5-7B-Instruct]
 
     I --> K[Arabic Grounded Answer]
     K --> L[Answer and Source Formatting]
@@ -130,7 +131,7 @@ The retrieved passages are collected together with their metadata and source inf
 
 **Step 5 — Answer Generation**
 
-Gemini receives the question and retrieved context, following a prompt that instructs it to answer in Arabic and remain grounded in the supplied information.
+Qwen 2.5-7B-Instruct receives the original question and the retrieved Arabic context. It follows a structured prompt designed to generate Arabic answers grounded in the supplied passages and to avoid unsupported information.
 
 **Step 6 — Response Formatting**
 
@@ -569,37 +570,46 @@ The final recorded metric values are reported above. Exact confidence intervals 
 
 ---
 
-## 8. Answer Generation
+## ## 8. Answer Generation
 
-### 8.1 Gemini
+### 8.1 Qwen 2.5-7B-Instruct
 
-The generation component uses Google's Gemini model through the Google GenAI API.
+The project uses **Qwen 2.5-7B-Instruct** as its Large Language Model (LLM) for Arabic answer generation.
 
-Recorded model configuration:
+Qwen is an instruction-tuned language model designed to follow user instructions and generate natural-language responses.
+
+The model is loaded locally using the Hugging Face Transformers library.
+
+**Model:** `Qwen/Qwen2.5-7B-Instruct`
+
+Recorded implementation configuration:
 
 | Parameter | Value |
 |---|---|
-| Model | `gemini-3.8-flash` |
-| Temperature | 0.2 |
-| Maximum output tokens | 256 |
-| Generation language | Arabic |
-| Context | Retrieved passages |
+| Model | `Qwen/Qwen2.5-7B-Instruct` |
+| Model Framework | Hugging Face Transformers |
+| Quantization | 4-bit NF4 when CUDA is available |
+| Quantization Library | BitsAndBytes |
+| Device Placement | Automatic device mapping |
+| Model Mode | Evaluation mode |
+| Generation Language | Arabic |
+| Context | Retrieved Arabic passages |
+| Maximum New Tokens | 256 (default generation setting) |
 
-The low temperature was selected to encourage more controlled and consistent responses rather than highly variable outputs.
+The 4-bit quantization configuration reduces memory requirements, making it more practical to load the 7-billion-parameter model on supported GPU hardware.
 
-The output-token limit controls the maximum generated response length.
+### 8.2 Why Qwen?
 
-### 8.2 Why Gemini?
+Qwen 2.5-7B-Instruct was selected because:
 
-Gemini was selected as the generation model because:
+- It supports Arabic text understanding and generation.
+- It is instruction-tuned for following structured prompts.
+- It can generate answers using retrieved passages as context.
+- It can be loaded locally using Hugging Face Transformers.
+- It allows greater control over generation and decoding behavior.
+- It supports experimentation with local inference and model-level output constraints.
 
-- It supports Arabic text generation.
-- It can receive retrieved passages as context.
-- It supports instruction-following prompts.
-- It is accessible through an API.
-- It can be integrated into the Python-based RAG pipeline.
-
-The final project generation direction is Gemini-only.
+Using a locally loaded model also allows the generation process to be integrated directly into the Python RAG pipeline.
 
 ### 8.3 Grounded Generation
 
@@ -607,7 +617,7 @@ The generation model receives:
 
 1. The original user question.
 2. The retrieved Arabic passages.
-3. Instructions describing how to use the context.
+3. Instructions describing how to use the supplied context.
 
 The prompt is designed to encourage the model to:
 
@@ -615,40 +625,61 @@ The prompt is designed to encourage the model to:
 - Use the retrieved context as its source of information.
 - Avoid unsupported claims.
 - Avoid inventing facts or references.
+- Provide citations referring to the supplied passages.
 - Refuse or indicate insufficient information when the context does not support an answer.
 
-### 8.4 Generation Workflow
+The prompt also distinguishes between passage citation numbers and references that may already appear inside the passage text.
+
+### 8.4 Arabic Output Control
+
+Additional output-control mechanisms are used to improve Arabic-language compliance.
+
+The generation implementation includes:
+
+- Arabic-only instructions in the system prompt.
+- Language validation using an Arabic-character ratio.
+- Detection of mixed-language output.
+- A retry strategy with stricter instructions when the generated answer does not satisfy the language requirement.
+- An optional token-level restriction mechanism to discourage non-Arabic output.
+
+The implementation checks the generated response and can return a predefined insufficient-information response when generation attempts fail to produce an acceptable answer.
+
+### 8.5 Generation Workflow
 
 ```text
 User Question
-     |
-     v
+    |
+    v
 Retrieve Relevant Passages
-     |
-     v
+    |
+    v
 Prepare Context
-     |
-     v
+    |
+    v
 Build Arabic Prompt
-     |
-     v
-Send Request to Gemini
-     |
-     v
+    |
+    v
+Send Prompt to Qwen 2.5-7B-Instruct
+    |
+    v
 Generate Arabic Answer
-     |
-     v
+    |
+    v
+Validate Language and Citations
+    |
+    v
 Return Answer and Sources
 ```
 
-### 8.5 Prompt Design Considerations
+### 8.6 Prompt Design Considerations
 
 The generation prompt is a critical part of the system because a language model may produce plausible information that is not supported by the retrieved passages.
 
 For this reason, the prompt emphasizes context-based answering rather than relying on the model's general knowledge.
 
-The retrieved sources are also retained so the user can inspect the information behind the answer.
+It also specifies how to handle insufficient context and how to reference retrieved passages.
 
+The retrieved sources are retained so the user can inspect the information behind the generated answer.
 ---
 
 ## 9. Generation Evaluation
@@ -691,62 +722,148 @@ ROUGE-L, Token F1, and BERTScore compare generated answers with reference answer
 
 These metrics are useful for automatic evaluation, but they should not replace human judgment when evaluating Arabic factual question answering.
 
-### 9.5 Preliminary Gemini Generation Evaluation
+### ### 9.5 Qwen Generation Evaluation
 
-A preliminary generation evaluation was conducted using a subset of **22 test questions** to assess the Gemini-based answer generation component.
+A generation evaluation experiment was conducted using **Qwen 2.5-7B-Instruct** to assess its ability to generate Arabic answers grounded in retrieved passages.
 
-Due to temporary Gemini service availability issues and API quota limitations, the system successfully returned generated answers for **16 out of the 22 questions**. The remaining 6 attempts failed before producing a usable answer.
+The experiment included two main evaluation scenarios:
 
-#### Generation Execution Results
+1. **Normal Retrieval:** Questions were processed using the normal retrieval pipeline, with the top 3 retrieved passages provided to the generation model.
+2. **No-Gold Context:** The corresponding gold passage was excluded from the retrieved context to evaluate how the model behaves when the known relevant passage is unavailable.
+
+The experiment used:
+
+| Evaluation Scenario | Number of Questions |
+|---|---:|
+| Normal Retrieval | 60 |
+| No-Gold Context | 20 |
+| Total | 80 |
+
+The normal retrieval questions were distributed across five Arabic language categories: Egyptian, Gulf, Levantine, Maghrebi, and Modern Standard Arabic (MSA).
+
+#### Generation Behavior Results
+
+| Metric | Normal Retrieval | No-Gold Context |
+|---|---:|---:|
+| Number of Questions | 60 | 20 |
+| Refusal Rate | 15.00% | 90.00% |
+| Lexical Groundedness | 0.664 | 0.171 |
+| Arabic Ratio | 1.000 | 1.000 |
+| Language Compliance | 100% | 100% |
+| Average Answer Length (Words) | 25.25 | 17.95 |
+
+The experiment also examined whether the gold passage was actually present in the retrieved context.
+
+Recorded refusal behavior:
+
+| Condition | Refusal Rate |
+|---|---:|
+| Normal questions with gold passage in context | 5.8% |
+| Normal questions without gold passage in context | 75.0% |
+| No-Gold evaluation scenario | 90.0% |
+
+These results show that Qwen generally produced Arabic responses and demonstrated a higher tendency to refuse when the relevant gold passage was unavailable.
+
+#### Arabic Dialect Evaluation
+
+The normal retrieval evaluation was also analyzed across the five Arabic language categories.
+
+| Dialect | Lexical Groundedness | Refusal Rate |
+|---|---:|---:|
+| Egyptian | 0.780 | 8.3% |
+| Gulf | 0.779 | 8.3% |
+| Levantine | 0.505 | 16.7% |
+| Maghrebi | 0.648 | 25.0% |
+| MSA | 0.608 | 16.7% |
+
+The results indicate differences in grounding performance across Arabic varieties. Egyptian and Gulf questions achieved the highest recorded lexical groundedness in this experiment.
+
+#### Refusal Classification Evaluation
+
+The experiment also evaluated refusal behavior as a binary classification task.
+
+The target was whether the gold passage was present in the retrieved context. The model's non-refusal or refusal behavior was compared against that condition.
 
 | Metric | Result |
 |---|---:|
-| Total Test Questions | 22 |
-| Successfully Generated Answers | 16 |
-| Failed Generation Attempts | 6 |
-| Generation Success Rate | 72.73% |
-| Generation Failure Rate | 27.27% |
+| Accuracy | 0.912 |
+| Precision | 0.925 |
+| Recall | 0.942 |
+| F1-score | 0.933 |
 
-#### Quality Metrics
+Confusion Matrix:
 
-The following quality metrics were calculated over the **16 successfully returned answers**, not over all 22 attempted questions.
+```text
+[[24,  4],
+ [ 3, 49]]
+```
+
+These are **refusal-classification metrics**, not direct measurements of factual answer correctness. They indicate how well the observed refusal behavior aligned with the gold-passage availability condition in the evaluated sample.
+
+#### Top-K Generation Comparison
+
+A separate experiment compared generation behavior using different numbers of retrieved passages.
+
+| Metric | K = 3 | K = 5 |
+|---|---:|---:|
+| Recall@K | 0.875 | 0.875 |
+| Accuracy | 0.925 | 0.900 |
+| F1-score | 0.955 | 0.939 |
+| Lexical Groundedness | 0.610 | 0.638 |
+
+The K=5 setting achieved higher lexical groundedness, while K=3 achieved higher recorded accuracy and F1-score in this comparison.
+
+This illustrates that providing more retrieved passages does not necessarily improve every generation-related metric.
+
+#### Reference-Based Evaluation
+
+Reference-based metrics were calculated using reference answers.
+
+In the recorded experiment, human reference answers were not available for the complete evaluation set. Therefore, the experiment used **silver reference answers** generated by Qwen using the gold passage as context.
+
+The evaluation included 46 out of the 60 normal retrieval answers after excluding refusal cases.
 
 | Metric | Result |
 |---|---:|
-| Arabic Ratio | 1.0000 |
-| Language Compliance | 100% |
-| Refusal Rate | 25.00% |
-| Lexical Groundedness | 0.2427 |
+| ROUGE-L F1 | 0.631 |
+| Token F1 | 0.666 |
+| BERTScore F1 | 0.883 |
+
+Dialect-level results:
+
+| Dialect | ROUGE-L F1 | Token F1 | BERTScore F1 |
+|---|---:|---:|---:|
+| Egyptian | 0.673 | 0.741 | 0.893 |
+| Gulf | 0.641 | 0.667 | 0.874 |
+| Levantine | 0.521 | 0.550 | 0.847 |
+| Maghrebi | 0.629 | 0.653 | 0.894 |
+| MSA | 0.717 | 0.747 | 0.915 |
+
+**Important limitation:** Since the silver reference answers were generated by the same Qwen model, these metrics measure similarity to model-generated references rather than agreement with independently written human answers. They should therefore be interpreted as automatic comparison indicators, not independent proof of answer correctness.
 
 #### Interpretation
 
-- **Arabic Ratio (1.0000):** All successfully generated answers were identified as Arabic.
-- **Language Compliance (100%):** All returned answers satisfied the Arabic-language requirement.
-- **Refusal Rate (25.00%):** A quarter of the successfully returned answers were classified as refusals, indicating that refusal behavior requires further investigation.
-- **Lexical Groundedness (0.2427):** The relatively low score indicates limited lexical overlap between generated answers and their supporting retrieved context. This metric measures textual overlap and should not be interpreted as a direct measure of factual correctness.
+The Qwen evaluation demonstrates several useful observations:
+
+- The model consistently produced Arabic output in the evaluated sample.
+- Normal retrieval achieved higher lexical groundedness than the no-gold scenario.
+- The model showed a substantially higher refusal rate when the gold passage was unavailable.
+- Grounding performance varied across Arabic dialects.
+- Increasing K from 3 to 5 improved lexical groundedness in the separate K comparison, but did not improve all recorded metrics.
+- Reference-based metrics provided an additional automatic comparison, but used silver rather than independent human references.
 
 #### Evaluation Limitations
 
-These results represent a **preliminary evaluation**, rather than a final assessment of generation quality.
+The reported results are based on the recorded evaluation samples and should not be interpreted as a complete measurement of factual correctness.
 
-The 6 failed attempts were caused by external Gemini service availability and API quota limitations. They were excluded from answer-quality calculations because no usable generated answers were returned.
+In particular:
 
-Therefore, the results should be interpreted in two separate dimensions:
+1. Lexical groundedness is based on textual overlap and does not independently establish factual support.
+2. Refusal classification measures agreement with gold-passage availability, not general answer correctness.
+3. Silver references were generated by the same model being evaluated.
+4. A larger human-reviewed evaluation set is required for a more independent assessment of answer quality.
 
-1. **Execution reliability:** The system successfully generated answers for 16 of the 22 attempted questions (72.73%).
-2. **Answer quality:** The 16 returned answers achieved full Arabic-language compliance, but showed room for improvement in refusal behavior and lexical groundedness.
-
-A larger evaluation with more stable API availability is required before drawing definitive conclusions about the generation component.
-
-### 9.6 Important Evaluation Limitation
-
-The generation evaluation also recorded `gold_in_context`.
-
-This metric requires the gold passage identifier and the identifiers of the retrieved passages to refer to the same passage collection.
-
-When those identifiers come from different corpus versions or indexing pipelines, the metric may report a mismatch even when the retrieved content is relevant.
-
-Consequently, `gold_in_context` should only be interpreted after verifying that both sides use the same passage IDs and corpus version.
+These limitations are considered when interpreting the generation results
 
 ---
 
@@ -793,14 +910,14 @@ CACHE COUNT: 28
 =======================================================
 CACHE PIPELINE TEST: 28/28 PASSED
 Retriever calls: 0
-Gemini calls: 0
+Qwen generation calls: 0
 Sources preserved: YES
 =======================================================
 ```
 
 This confirms that all 28 stored entries passed the recorded cache pipeline test.
 
-It also confirms that cache hits did not require additional retrieval or Gemini API calls during that test.
+It also confirms that cache hits did not require additional retrieval or Qwen generation calls during that test.
 
 ---
 
@@ -814,7 +931,7 @@ The integration layer connects:
 - Embedding-based retrieval.
 - FAISS similarity search.
 - Context preparation.
-- Gemini generation.
+- Qwen generation.
 - Verified-answer cache.
 - Source formatting.
 - Streamlit presentation.
@@ -825,12 +942,11 @@ The integration layer connects:
 |---|---|
 | `src/data_loader.py` | Loads and prepares passage data |
 | `src/retrieval.py` | Embeds queries and retrieves relevant passages |
-| `src/generation.py` | Handles Gemini answer generation |
+| `src/generation.py` | Handles Qwen-based answer generation |
 | `src/prompt_template.py` | Defines the Arabic grounded-generation prompt |
 | `src/verified_cache.py` | Stores and retrieves verified answers |
 | `src/rag_pipeline.py` | Coordinates the complete RAG workflow |
 | `app.py` | Runs the Streamlit application |
-
 ### 11.2 RAG Pipeline Integration
 
 The integration layer provides a single entry point for the application.
@@ -965,7 +1081,7 @@ API availability and quota failures were recorded separately from successful gen
 
 The verified cache was tested independently.
 
-All 28 cache entries passed the recorded pipeline test, with no retriever or Gemini calls required.
+All 28 cache entries passed the recorded pipeline test, with no retriever or Qwen calls required.
 
 ### 13.6 Integration Tests
 
@@ -1050,7 +1166,7 @@ Arabic-RAG-Assistant/
 ├── evaluation/
 │   ├── retrieval_results.csv
 │   ├── retrieval_metrics.json
-│   └── generation_gemini_results.csv
+│   └── generation_results.csv
 │
 ├── notebooks/
 │   └── Arabic_RAG_Complete.ipynb
@@ -1100,23 +1216,21 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 16.4 Configure Gemini API Key
+### 16.4 Qwen Model Requirements
 
-Set the Gemini API key as an environment variable.
+The generation component uses the locally loaded `Qwen/Qwen2.5-7B-Instruct` model through Hugging Face Transformers.
 
-On Windows PowerShell:
-
-```powershell
-$env:GEMINI_API_KEY = "YOUR_GEMINI_API_KEY"
-```
-
-On Linux/macOS:
+The generation implementation uses the following libraries:
 
 ```bash
-export GEMINI_API_KEY="YOUR_GEMINI_API_KEY"
+pip install transformers accelerate bitsandbytes
 ```
 
-Do not commit API keys or other credentials to the repository.
+The 4-bit NF4 quantization configuration requires a supported CUDA environment and compatible BitsAndBytes installation.
+
+The model is downloaded from Hugging Face when it is loaded for the first time. Sufficient memory and storage are required.
+
+No Gemini API key or external generation API credentials are required.
 
 ### 16.5 Run the Application
 
@@ -1186,21 +1300,25 @@ The project was divided into four main work areas:
 |---|---|
 | Reem Mohamed | Dataset loading, inspection, preprocessing, and data preparation |
 | Mariam Yasser | Embedding generation, FAISS indexing, retrieval experiments, and retrieval evaluation |
-| Reem Yasser | Gemini integration, prompt design, answer generation, and generation evaluation |
+| Reem Yasser | Qwen  integration, prompt design, answer generation, and generation evaluation |
 | Renad Amr | RAG pipeline integration, verified-answer cache, Streamlit application, testing, and documentation |
 
 The four work areas were combined into one integrated Arabic question-answering application.
-
----
 
 ## Conclusion
 
 Arabic RAG Assistant demonstrates how multilingual embeddings, vector similarity search, and large language models can be combined to build an Arabic question-answering system.
 
-The project uses BGE-M3 to represent Arabic questions and passages as dense vectors, FAISS to retrieve relevant information, and Gemini to generate context-grounded Arabic responses.
+The project uses BGE-M3 to represent Arabic questions and passages as dense vectors, FAISS to retrieve relevant information, and Qwen 2.5-7B-Instruct to generate context-grounded Arabic responses.
 
 The retrieval experiments show an improvement from the baseline to the chunked Max Similarity approach in the recorded Recall@10 and MRR@10 results.
+
+The Qwen generation experiments evaluated Arabic language compliance, lexical groundedness, refusal behavior, dialect performance, and reference-based similarity metrics.
 
 The system also includes source preservation, a verified-answer cache containing 28 tested entries, and a Streamlit interface for interacting with the complete pipeline.
 
 The project highlights an important principle in RAG development: a useful answer should not only sound convincing; it should also be supported by relevant evidence that the user can inspect.
+
+---
+
+## 
